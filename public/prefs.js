@@ -11,5 +11,7 @@ const mainColor=()=>(COLORS.find(c=>c[0]===prefs.color)||COLORS[0])[2];
 function applyPrefs(){const s=document.documentElement.style,c=mainColor(),f=FONTS.find(f=>f[0]===prefs.font)||FONTS[0];
   s.setProperty('--main',c);s.setProperty('--fs',prefs.size+'px');s.setProperty('--paper',(PAPERS.find(p=>p[0]===prefs.paper)||PAPERS[0])[2]);
   s.setProperty('--font',f[2]);s.setProperty('--head',f[3]);s.setProperty('--wt',prefs.bold?700:400);s.setProperty('--hw',f[3]==='Lalezar'?400:700);
-  s.colorScheme=prefs.look;document.querySelector('meta[name=theme-color]').content=c}
+  s.colorScheme=prefs.look;document.documentElement.dataset.look=prefs.look;document.querySelector('meta[name=theme-color]').content=c}
 applyPrefs();
+// هاتف قديم جداً لا يفهم ملفات التطبيق: رسالة واضحة بدل شاشة فارغة
+addEventListener('load',()=>{if(window.mamaReady)return;const p=document.createElement('p');p.className='old';p.textContent='لم يفتح التطبيق على هذا الهاتف. حدّثي الهاتف من الإعدادات (آيفون ١٦٫٤ أو أحدث)، ثم افتحيه من جديد.';document.body.prepend(p)});

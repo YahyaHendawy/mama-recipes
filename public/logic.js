@@ -52,7 +52,7 @@ function parseHave(text) {
 }
 
 // مضاعفة المقادير: السطر الذي يبدأ برقم تتغير أرقامه، وغيره نضع قبله «٢ ×»
-const NICE = [[0, ''], [1 / 8, '[1/8]'], [1 / 6, '[1/6]'], [1 / 4, '[1/4]'], [1 / 3, '[1/3]'], [3 / 8, '[3/8]'], [1 / 2, '[1/2]'], [5 / 8, '[5/8]'], [2 / 3, '[2/3]'], [3 / 4, '[3/4]'], [7 / 8, '[7/8]'], [1, '']];
+const NICE = [[0, ''], [1 / 16, '[1/16]'], [1 / 8, '[1/8]'], [1 / 6, '[1/6]'], [1 / 4, '[1/4]'], [1 / 3, '[1/3]'], [3 / 8, '[3/8]'], [1 / 2, '[1/2]'], [5 / 8, '[5/8]'], [2 / 3, '[2/3]'], [3 / 4, '[3/4]'], [7 / 8, '[7/8]'], [1, '']];
 function niceNumber(n) {
   if (n >= 20) return ar(Math.round(n));
   let w = Math.floor(n + 1e-9); const best = NICE.reduce((a, b) => Math.abs(b[0] - (n - w)) < Math.abs(a[0] - (n - w)) ? b : a);
@@ -65,7 +65,7 @@ function scaleLine(line, k) {
   return line.replace(/كوبان|كوبين/g, '٢ كوب').replace(/بيضتان|بيضتين/g, '٢ بيضة').split(/(\s*\+\s*)/).map((seg, i) => {
     if (i % 2 || !seg.trim()) return seg;
     if (!/^[({\s]*[٠-٩\d\[]/.test(seg)) return times + seg;
-    return seg.replace(/([٠-٩]+)(?:٫([٠-٩]+))?(\[(\d)\/(\d)\])?|\[(\d)\/(\d)\]/g, (m, w, dec, mix, a, b, c, d) => {
+    return seg.replace(/([٠-٩]+)(?:٫([٠-٩]+))?(\[(\d)\/(\d+)\])?|\[(\d)\/(\d+)\]/g, (m, w, dec, mix, a, b, c, d) => {
       const num = s => +[...s].map(x => DIG.indexOf(x)).join('');
       const v = w ? num(w) + (dec ? num(dec) / 10 ** dec.length : 0) + (mix ? a / b : 0) : c / d;
       return niceNumber(v * k);
@@ -75,7 +75,7 @@ function scaleLine(line, k) {
 
 // الكسور في صندوق الكتابة: ½ بدل [1/2]
 const FR = { '1/2': '½', '1/4': '¼', '3/4': '¾', '1/3': '⅓', '2/3': '⅔', '1/8': '⅛', '3/8': '⅜', '5/8': '⅝', '7/8': '⅞', '1/6': '⅙' };
-const soft = s => s.replace(/\[(\d\/\d)\]/g, (m, f) => FR[f] || m).replace(/[{}]/g, '');
+const soft = s => s.replace(/\[(\d\/\d+)\]/g, (m, f) => FR[f] || f).replace(/[{}]/g, '');
 const hard = s => s.replace(/[½¼¾⅓⅔⅛⅜⅝⅞⅙]/g, c => `[${Object.keys(FR).find(k => FR[k] === c)}]`)
   .replace(/(?<![\d٠-٩\/\[])([\d٠-٩])\s?\/\s?([\d٠-٩])(?![\d٠-٩\/\]])/g, (_, a, b) => `[${norm(a)}/${norm(b)}]`)
   .replace(/\[\d\/\d\]|(\d+)\.(\d+)|\d+/g, (m, a, b) => m[0] === '[' ? m : a ? `${ar(a)}٫${ar(b)}` : ar(m));
@@ -152,3 +152,85 @@ function convertLine(line, k, to) {
 }
 // «م.» وحدها لا تبيّن إن كانت الملعقة كبيرة أو صغيرة
 const vagueSpoon = line => !/^~~/.test(line) && /(?<![ء-ي])م\.?(?!\s*\.?\s*(ك|ص|طعام|شاي|كبيره|صغيره)(?![ء-ي]))(?![ء-ي])/.test(norm(line));
+
+// ---------- الحلال ----------
+// 'no': لا يجوز. 'check': يعتمد على المصدر. لا نحذف شيئاً، فقط ننبّه ونقترح البديل.
+function halalNotes(r) {
+  const out = [], seen = new Set();
+  for (const text of [r.title, r.sub || '', ...r.parts.flatMap(p => [p.h || '', ...p.x])]) {
+    if (/^~~.*~~$/.test(text)) continue;
+    const t = prep(text).replace(/root beer|ginger beer|خل (ال)?(نبيذ|عنب)|(red |white )?wine vinegar/g, ' ');
+    if (/(?<![ء-ي])(حلال|بدون كحول|بلا كحول|خال(ي|يه)? من (ال)?كحول|نباتي)(?![ء-ي])|halal|alcohol.?free|non.?alcoholic|vegan/.test(t)) continue;
+    for (const { id } of findIngredients(t).found) if (HALAL[id] && !seen.has(id)) { seen.add(id); out.push({ id, level: HALAL[id][0], why: HALAL[id][1] }); }
+  }
+  return out.sort((a, b) => (a.level === 'check') - (b.level === 'check'));
+}
+
+// ---------- التصفية والترتيب ----------
+const allText = r => r.parts.flatMap(p => [p.h || '', ...p.x]).filter(x => !/^~~/.test(x)).join('\n');
+const factCache = new WeakMap();
+function facts(r) {
+  if (factCache.has(r)) return factCache.get(r);
+  const t = norm(allText(r)), ids = new Set(findIngredients(allText(r)).found.map(f => f.id)), written = r.parts.some(p => p.t === 'i'), steps = r.parts.some(p => p.t === 's');
+  const f = { egg: ids.has('egg'), nuts: ['walnut', 'hazelnut', 'almond', 'pistachio'].some(i => ids.has(i)) || /مكسرات|(?<![ء-ي])جوزه(?! (ال)?طيب|[ء-ي])|كاجو|فول سوداني/.test(t), oven: /فرن|تخبز|يخبز|نخبز|oven|bake/.test(t), written, steps, few: needs(r).length };
+  factCache.set(r, f); return f;
+}
+const TAGS = {
+  fav: ['المفضلة', (r, x) => x.fav.includes(r.id)],
+  ready: ['عندي مكوناتها', (r, x) => x.have.length > 0 && needOf(r).length > 0 && !missing(r, x.have).length],
+  few: ['٨ مكونات أو أقل', r => facts(r).written && facts(r).few <= 8],
+  noegg: ['بلا بيض', r => facts(r).written && !facts(r).egg],
+  nonuts: ['بلا مكسرات', r => facts(r).written && !facts(r).nuts],
+  nooven: ['بلا فرن', r => facts(r).steps && !facts(r).oven],
+  photo: ['فيها صورة', r => (r.pages || []).length > 0],
+  check: ['تحتاج تأكيداً', r => (r.check || []).length > 0],
+};
+const SORTS = { book: 'ترتيب الدفتر', name: 'الاسم', recent: 'آخر ما فتحتِ', added: 'الأحدث إضافة أو تعديلاً', few: 'الأقل مكونات', near: 'الأقرب لما عندي' };
+// الأقسام: أي واحد منها يكفي. الصفات: كلها مطلوبة.
+const passes = (r, f, x) => (!f.cats.length || f.cats.includes(r.cat)) && f.tags.every(t => TAGS[t][1](r, x));
+function sortRecipes(a, by, x) {
+  const at = r => { const i = x.recent.indexOf(r.id); return i < 0 ? 1e6 : i; };
+  const few = r => facts(r).written ? facts(r).few : 1e6, near = r => facts(r).written ? missing(r, x.have).length : 1e6;
+  const how = { name: (p, q) => plain(p.title).localeCompare(plain(q.title), 'ar'), recent: (p, q) => at(p) - at(q), added: (p, q) => (q.at || 0) - (p.at || 0), few: (p, q) => few(p) - few(q), near: (p, q) => near(p) - near(q) }[by];
+  return how ? [...a].sort(how) : a;
+}
+
+// ---------- وصفة ملصوقة كاملة ----------
+// نرتّب الأسطر تحت «المقادير» و«الطريقة» فقط. لا نغيّر أي كلمة أو رقم.
+const HEAD_I = /^(ال)?(مقادير|مكونات)|^ingredients/, HEAD_S = /^(ال)?طريقه|^(ال)?خطوات|^(ال)?تحضير|^كيفيه|^(method|directions|instructions|steps)/, HEAD_N = /^(ال)?(ملاحظه|ملاحظات)|^notes?/;
+function parseRecipe(text) {
+  const lines = String(text).replace(/\r/g, '').replace(/[*_]{1,2}(?=\S)|(?<=\S)[*_]{1,2}/g, '').split('\n').map(s => s.replace(/^[\s•▪◦●·\-–—✓✔☑️]+/u, '').trim()).filter(Boolean);
+  const isAmount = s => { const t = norm(hard(s)); return s.length < 70 && (/^(\d|\[)/.test(t) && !/^\d+\s*[.)\-]\s/.test(t) || /^(نصف|ربع|ثلث|كوب|كوبان|كوبين|ملعقه|ملعقتان|ملعقتين|م\.|رشه|علبه|باكيت|بيضه|بيضتان|بيضتين|حبه|قليل|كيلو|cup|pinch)(?![ء-يa-z])/.test(t)); };
+  let title = '', mode = '', part = null; const parts = [];
+  const open = (t, h) => { part = { t, h, x: [] }; parts.push(part); mode = t; };
+  for (const raw of lines) {
+    const bare = raw.replace(/\s*[:：]\s*$/, ''), n = norm(bare), cut = raw.match(/^([^:：]{2,40})[:：]\s*(.+)$/), first = cut ? norm(cut[1]) : n;
+    const kind = HEAD_I.test(first) ? 'i' : HEAD_S.test(first) ? 's' : HEAD_N.test(first) ? 'n' : '';
+    if (kind && (cut || bare.length < 40)) { open(kind, cut ? cut[1].trim() : bare); if (cut) part.x.push(cut[2]); continue; }
+    if (!title && !parts.length && !isAmount(raw)) { title = bare; continue; }
+    if (/[:：]$/.test(raw) && bare.length < 40 && mode) { open(mode, bare); continue; }
+    if (!part) open(isAmount(raw) ? 'i' : 's', isAmount(raw) ? 'المقادير' : 'الطريقة');
+    else if (parts.length === 1 && part.t === 'i' && part.h === 'المقادير' && !isAmount(raw) && raw.length > 45) open('s', 'الطريقة');
+    part.x.push(mode === 's' ? raw.replace(/^(\d+|[٠-٩]+)\s*[.)\-]\s*/, '') : raw);
+  }
+  return { title, parts: parts.filter(p => p.x.length) };
+}
+
+// نص الوصفة للإرسال في واتساب
+function shareText(r, k = 1) {
+  const clean = s => soft(s).replace(/~~.+?~~/g, '').trim();
+  return [plain(r.title), ...(k === 1 ? [] : [k === .5 ? '(نصف الكمية)' : `(${ar(k)} أضعاف الكمية)`]), ...r.parts.flatMap(p => ['', ...(p.h ? [clean(p.h) + ':'] : []), ...p.x.map(x => clean(p.t === 'i' ? scaleLine(x, k) : x)).filter(Boolean).map((x, i) => p.t === 's' ? `${ar(i + 1)}. ${x}` : p.t === 'i' ? '• ' + x : x)])].join('\n');
+}
+
+// نسخة احتياطية: لا نقبل إلا وصفات بالشكل الصحيح
+const okId = s => typeof s === 'string' && /^[a-z0-9-]{3,60}$/.test(s);
+function cleanBackup(d) {
+  if (!d || d.app !== 'mama-recipes' || !d.recipes || typeof d.recipes !== 'object') return null;
+  const str = (v, n) => typeof v === 'string' ? v.slice(0, n) : '', arr = (v, n = 200) => Array.isArray(v) ? v.slice(0, n).map(x => str(x, 2000)).filter(Boolean) : [];
+  const recipes = Object.values(d.recipes).filter(r => r && okId(r.id) && CATEGORIES.some(c => c.id === r.cat) && str(r.title, 200).trim()).map(r => ({
+    id: r.id, cat: r.cat, title: str(r.title, 200).trim(), sub: str(r.sub, 300), keys: str(r.keys, 500), pages: arr(r.pages, 20).filter(okId), check: arr(r.check, 40), at: Math.min(Number(r.at) || 1, Date.now()), ...(r.del ? { del: true } : {}),
+    parts: (Array.isArray(r.parts) ? r.parts : []).slice(0, 40).filter(p => p && ['i', 's', 'n'].includes(p.t)).map(p => ({ t: p.t, h: str(p.h, 200), x: arr(p.x) })),
+  }));
+  const photos = Object.fromEntries(Object.entries(d.photos || {}).filter(([id, v]) => /^u-[a-z0-9-]{8,40}$/.test(id) && typeof v === 'string' && v.startsWith('data:image/jpeg;base64,')));
+  return { recipes, photos, fav: arr(d.fav).filter(okId) };
+}

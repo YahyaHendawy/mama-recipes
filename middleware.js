@@ -16,6 +16,15 @@ function equal(a, b) {
   return d === 0;
 }
 
+// Slows down guessing: after 8 wrong passwords an address waits 10 minutes. Kept in memory, so each server copy counts
+// on its own. A long password is still the real protection.
+const tries = new Map(), LIMIT = 8, WAIT = 600_000;
+const tooMany = who => { const t = tries.get(who); if (t && t.until < Date.now()) tries.delete(who); return (tries.get(who)?.n || 0) >= LIMIT; };
+function wrong(who) {
+  if (tries.size > 5000) tries.clear();
+  tries.set(who, { n: (tries.get(who)?.n || 0) + 1, until: Date.now() + WAIT });
+}
+
 const page = (message, form = true) => `<!DOCTYPE html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><title>وصفات ماما</title>
 <meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><meta name="theme-color" content="#a81241">
 <link rel="manifest" href="/manifest.webmanifest"><link rel="icon" href="/icon.png"><link rel="apple-touch-icon" href="/icon.png">
@@ -43,8 +52,11 @@ export default async function middleware(request) {
   const token = await sign(password, 'mama-recipes-v1');
 
   if (pathname === '/login' && request.method === 'POST') {
+    const who = (request.headers.get('x-real-ip') || request.headers.get('x-forwarded-for') || '').split(',')[0].trim();
+    if (tooMany(who)) return reply(429, page('محاولات كثيرة. انتظري ١٠ دقائق ثم جرّبي من جديد.'));
     const typed = String(new URLSearchParams(await request.text()).get('password') || '').trim();
     if (equal(await sign(password, typed), await sign(password, password.trim()))) {
+      tries.delete(who);
       return new Response(null, {
         status: 303,
         headers: {
@@ -54,12 +66,16 @@ export default async function middleware(request) {
         },
       });
     }
-    await new Promise(r => setTimeout(r, 1000)); // slows down guessing
+    wrong(who);
+    await new Promise(r => setTimeout(r, 1000));
     return reply(401, page('كلمة السر غير صحيحة'));
   }
 
   const cookies = (request.headers.get('cookie') || '').split(';').map(c => c.trim());
   const sent = cookies.find(c => c.startsWith(COOKIE + '='))?.slice(COOKIE.length + 1) || '';
-  if (equal(sent, token)) return; // signed in: serve the file
+  if (equal(sent, token)) {
+    if (pathname === '/login') return new Response(null, { status: 303, headers: { location: '/', 'cache-control': 'no-store' } }); // already signed in
+    return; // serve the file
+  }
   return reply(401, page(''));
 }
